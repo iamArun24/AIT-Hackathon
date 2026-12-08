@@ -5,7 +5,7 @@ import { RefreshCw, ShieldCheck, Clock3, ArrowUpRight, UserRound } from 'lucide-
 import type { Pass } from '@/lib/types';
 import { api } from '@/lib/client-api';
 import { canIssueCredential, passState, type PassState } from '@/lib/domain';
-import { dateTime, requestId } from '@/lib/utils';
+import { dateTime, label, requestId } from '@/lib/utils';
 import { Badge, Button, ErrorMessage } from './ui';
 const placeholder: Record<PassState, string> = {
   UPCOMING: 'Generate a secure QR when you reach the gate',
@@ -73,7 +73,7 @@ export function GatepassCard({
         <h3>{holder?.full_name ?? 'Campus pass'}</h3>
         <p>
           {holder?.roll_number ?? 'Roll number not assigned'}
-          {pass.request ? ` · ${requestId(pass.request.reference)}` : ''}
+          {pass.request ? ` · ${requestId(pass.request.reference)} · ${label(pass.request.leave_type)}` : ''}
         </p>
       </div>
       <div className="qr-area">
@@ -106,6 +106,12 @@ export function GatepassCard({
           Expected return<strong>{dateTime(pass.valid_until, timezone)}</strong>
         </span>
       </div>
+      {pass.request?.leave_type === 'ACADEMIC_OUTPASS' && canUse && (
+        <div className="info-note">
+          Single-use same-day outpass · expires automatically after return or when the authorized
+          window ends.
+        </div>
+      )}
       {state === 'OVERDUE' && (
         <div className="info-note">
           Your return is overdue. A fresh QR can still be used to record your return.

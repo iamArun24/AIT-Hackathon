@@ -78,15 +78,27 @@ export const policySchema = z
     },
     { message: 'Stages must start at 1 without gaps or duplicate roles in one stage.' }
   );
-export const settingsSchema = z.object({
-  timezone: z.string().min(1).max(100),
-  max_days: z.number().int().min(1).max(365),
-  token_seconds: z.number().int().min(30).max(300),
-  emergency_contact_required: z.boolean(),
-  blocked_dates: z.array(z.iso.date()).max(366),
-  timetable_source: z.string().max(500).nullable(),
-  reminder_minutes: z.number().int().min(0).max(1440),
-});
+const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use 24-hour HH:MM times.');
+const clockSetting = z
+  .string()
+  .regex(/^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/, 'Use 24-hour HH:MM times.')
+  .transform((v) => v.slice(0, 5));
+export const settingsSchema = z
+  .object({
+    timezone: z.string().min(1).max(100),
+    max_days: z.number().int().min(1).max(365),
+    token_seconds: z.number().int().min(30).max(300),
+    emergency_contact_required: z.boolean(),
+    blocked_dates: z.array(z.iso.date()).max(366),
+    timetable_source: z.string().max(500).nullable(),
+    reminder_minutes: z.number().int().min(0).max(1440),
+    outpass_start_time: clockSetting.default('07:00'),
+    outpass_end_time: clockSetting.default('22:00'),
+  })
+  .refine((v) => v.outpass_end_time > v.outpass_start_time, {
+    message: 'Outpass end time must be after start time.',
+    path: ['outpass_end_time'],
+  });
 export const loginSchema = z.object({ email: z.email(), password: z.string().min(8).max(200) });
 export const adminSchemas = {
   department: z.object({ name: z.string().trim().min(2).max(100) }),
@@ -139,7 +151,6 @@ export const reassignSchema = z.object({
   approver_id: uuid,
   reason: z.string().trim().min(5).max(2000),
 });
-const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use 24-hour HH:MM times.');
 export const timetableRowSchema = z
   .object({
     department_id: uuid.nullable().optional(),

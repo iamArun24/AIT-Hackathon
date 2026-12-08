@@ -85,7 +85,9 @@ function navigation(role: Role, data: Workspace): Nav[] {
   if (role === 'STUDENT')
     return [
       { id: 'overview', label: 'Overview', icon: LayoutDashboard },
-      { id: 'leave', label: 'Apply for leave', icon: CalendarDays, action: 'HOSTEL_LEAVE' },
+      ...(data.profile?.residency_type !== 'DAY_SCHOLAR'
+        ? [{ id: 'leave', label: 'Apply for leave', icon: CalendarDays, action: 'HOSTEL_LEAVE' as const }]
+        : []),
       { id: 'outpass', label: 'Academic outpass', icon: BookOpen, action: 'ACADEMIC_OUTPASS' },
       {
         id: 'applications',
@@ -599,7 +601,12 @@ export function WorkspaceApp({ initial, role }: { initial: Workspace; role: Role
               <>
                 <div className="overview-grid">
                   <div className="overview-primary">
-                    <Hero role={role} onApply={apply} onNavigate={navigate} />
+                    <Hero
+                      role={role}
+                      residency={data.profile?.residency_type}
+                      onApply={apply}
+                      onNavigate={navigate}
+                    />
                     <Metrics data={data} role={role} />
                     <RequestTable
                       data={data}
@@ -620,17 +627,19 @@ export function WorkspaceApp({ initial, role }: { initial: Workspace; role: Role
                       </div>
                       {role === 'STUDENT' ? (
                         <>
-                          <ActionCard
-                            icon={CalendarDays}
-                            title="Hostel leave"
-                            description="A little time away from campus."
-                            color="peach"
-                            onClick={() => apply('HOSTEL_LEAVE')}
-                          />
+                          {data.profile?.residency_type !== 'DAY_SCHOLAR' && (
+                            <ActionCard
+                              icon={CalendarDays}
+                              title="Hostel leave"
+                              description="A little time away from campus."
+                              color="peach"
+                              onClick={() => apply('HOSTEL_LEAVE')}
+                            />
+                          )}
                           <ActionCard
                             icon={BookOpen}
                             title="Academic outpass"
-                            description="Step out during academic hours."
+                            description="Same-day outpass · single use within college hours."
                             color="lilac"
                             onClick={() => apply('ACADEMIC_OUTPASS')}
                           />
@@ -875,10 +884,12 @@ export function WorkspaceApp({ initial, role }: { initial: Workspace; role: Role
 }
 function Hero({
   role,
+  residency,
   onApply,
   onNavigate,
 }: {
   role: Role;
+  residency?: 'HOSTELLER' | 'DAY_SCHOLAR';
   onApply: (type: 'HOSTEL_LEAVE' | 'ACADEMIC_OUTPASS') => void;
   onNavigate: (v: string) => void;
 }) {
@@ -911,7 +922,7 @@ function Hero({
         <Button
           onClick={() =>
             role === 'STUDENT'
-              ? onApply('HOSTEL_LEAVE')
+              ? onApply(residency === 'DAY_SCHOLAR' ? 'ACADEMIC_OUTPASS' : 'HOSTEL_LEAVE')
               : onNavigate(role === 'ADMIN' ? 'reports' : 'approvals')
           }
         >
@@ -1263,7 +1274,7 @@ function HelpPanel({ onApply }: { onApply: () => void }) {
         },
         {
           q: 'When can I use my gatepass?',
-          a: 'Your gatepass is issued after every mandatory approver agrees. Generate a short-lived QR in Digital gatepasses and show your campus ID to security during the authorized exit window.',
+          a: 'Your gatepass is issued after every mandatory approver agrees. Academic outpasses are single-use for that same day inside college hours (07:00–22:00 by default) and expire after return or when the window closes.',
         },
         {
           q: 'Does approval mean I am recorded outside?',

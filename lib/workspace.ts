@@ -11,6 +11,8 @@ export const defaultSettings: Settings = {
   blocked_dates: [],
   timetable_source: null,
   reminder_minutes: 30,
+  outpass_start_time: '07:00',
+  outpass_end_time: '22:00',
 };
 export const emptyMetrics: Metrics = {
   total: 0,

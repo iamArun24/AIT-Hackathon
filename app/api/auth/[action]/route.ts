@@ -19,10 +19,15 @@ export async function POST(request: Request, { params }: { params: Promise<{ act
       if (domain && b.email.split('@')[1]?.toLowerCase() !== domain.toLowerCase())
         throw new Error('AUTH_ERROR: Use your configured college email.');
       const { error } = await db.auth.signInWithPassword(b);
-      if (error)
+      if (error) {
+        if (error.name === 'AuthRetryableFetchError' || /fetch failed/i.test(error.message))
+          throw new Error(
+            'DATA_ERROR: Authentication service could not be reached. Check network connectivity and restart the dev server if needed.'
+          );
         throw new Error(
           'AUTH_ERROR: Email or password is incorrect, or sign-in is temporarily limited.'
         );
+      }
       return ok(null);
     }
     if (action === 'recover') {
