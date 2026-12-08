@@ -93,16 +93,42 @@ test.describe('live Supabase vertical slice', () => {
       await student
         .getByLabel('Reason for your request')
         .fill('E2E DEMO ONLY · verifying a real persisted workflow.');
-      const local = (ms: number) => {
-        const d = new Date(ms);
-        return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+      const now = new Date();
+      const ist = (ms: number) => {
+        const parts = new Intl.DateTimeFormat('en-CA', {
+          timeZone: 'Asia/Kolkata',
+          year: 'numeric',
+          month: '2-digit',
+          day: '2-digit',
+          hour: '2-digit',
+          minute: '2-digit',
+          hourCycle: 'h23',
+        }).formatToParts(new Date(ms));
+        const get = (t: string) => parts.find((p) => p.type === t)?.value ?? '';
+        return {
+          date: `${get('year')}-${get('month')}-${get('day')}`,
+          hh: Number(get('hour')),
+          mm: Number(get('minute')),
+        };
       };
+      const cur = ist(now.getTime());
+      const inWindow = cur.hh >= 7 && cur.hh < 21;
+      const targetDate = inWindow ? cur.date : ist(now.getTime() + 86400000).date;
+      await student.getByLabel('Outpass date (Asia/Kolkata)', { exact: true }).fill(targetDate);
       await student
-        .getByLabel('Departure · your device timezone', { exact: true })
-        .fill(local(Date.now()));
+        .getByLabel('Departure time (07:00–22:00)', { exact: true })
+        .fill(
+          inWindow
+            ? `${String(cur.hh).padStart(2, '0')}:${String(cur.mm).padStart(2, '0')}`
+            : '09:00'
+        );
       await student
-        .getByLabel('Expected return · your device timezone', { exact: true })
-        .fill(local(Date.now() + 3600000));
+        .getByLabel('Expected return (07:00–22:00)', { exact: true })
+        .fill(
+          inWindow
+            ? `${String(cur.hh + 1).padStart(2, '0')}:${String(cur.mm).padStart(2, '0')}`
+            : '11:00'
+        );
       await student.getByRole('button', { name: 'Submit request', exact: true }).click();
       await expect(
         student.getByText('Request submitted. Your approval journey has started.')
@@ -152,6 +178,15 @@ test.describe('live Supabase vertical slice', () => {
         .eq('request_id', requestId)
         .single();
       expect(pass).toBeTruthy();
+      if (!inWindow) {
+        await admin
+          .from('gate_passes')
+          .update({
+            valid_from: new Date(Date.now() - 60000).toISOString(),
+            valid_until: new Date(Date.now() + 3600000).toISOString(),
+          })
+          .eq('id', pass!.id);
+      }
       const issue = async () => {
         const r = await studentApi.rpc('issue_qr', { pass: pass!.id });
         expect(r.error).toBeNull();

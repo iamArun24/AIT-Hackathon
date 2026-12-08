@@ -100,20 +100,23 @@ test.describe('live security and late return scenarios', () => {
       ).error
     ).toBeNull();
     const context = await session(email);
+    const istDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(
+      new Date(Date.now() + 86400000)
+    );
     const payload = {
       leave_type: 'ACADEMIC_OUTPASS',
       category_id: category,
       reason: 'E2E DEMO ONLY · real server policy validation.',
       destination: 'E2E destination',
-      starts_at: new Date(Date.now() - 30000).toISOString(),
-      expected_return_at: new Date(Date.now() + 3600000).toISOString(),
+      starts_at: `${istDate}T09:00:00+05:30`,
+      expected_return_at: `${istDate}T11:00:00+05:30`,
       emergency: false,
       idempotency_key: crypto.randomUUID(),
     };
     const response = await post(context, 'requests', payload);
     expect(response.status()).toBe(200);
     const request = (await response.json()).data as string;
-    return { context, request, payload, id, email };
+    return { context, request, payload, id, email, istDate };
   }
   async function decide(request: string, reject = false) {
     const faculty = await session('faculty@demo.campusflow.test'),
@@ -157,16 +160,9 @@ test.describe('live security and late return scenarios', () => {
     await page
       .getByLabel('Reason for your request')
       .fill('E2E DEMO ONLY · this intentionally overlaps.');
-    const local = (value: string) => {
-      const d = new Date(value);
-      return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
-    };
-    await page
-      .getByLabel('Departure · your device timezone', { exact: true })
-      .fill(local(s.payload.starts_at));
-    await page
-      .getByLabel('Expected return · your device timezone', { exact: true })
-      .fill(local(s.payload.expected_return_at));
+    await page.getByLabel('Outpass date (Asia/Kolkata)', { exact: true }).fill(s.istDate);
+    await page.getByLabel('Departure time (07:00–22:00)', { exact: true }).fill('09:00');
+    await page.getByLabel('Expected return (07:00–22:00)', { exact: true }).fill('11:00');
     await page.getByRole('button', { name: 'Submit request', exact: true }).click();
     await expect(page.getByRole('alert').filter({ hasText: 'overlaps' })).toBeVisible();
   });
@@ -232,6 +228,17 @@ test.describe('live security and late return scenarios', () => {
     const s = await student(),
       pass = await decide(s.request),
       guard = await session('guard@demo.campusflow.test');
+    expect(
+      (
+        await admin
+          .from('gate_passes')
+          .update({
+            valid_from: new Date(Date.now() - 60000).toISOString(),
+            valid_until: new Date(Date.now() + 3600000).toISOString(),
+          })
+          .eq('id', pass!)
+      ).error
+    ).toBeNull();
     const mint = async () => {
       const response = await post(s.context, `passes/${pass}/qr-token`, {});
       expect(response.status()).toBe(200);

@@ -23,7 +23,15 @@ import type {
   DirectoryPerson,
 } from '@/lib/types';
 import { api, upload } from '@/lib/client-api';
-import { canRequestExtension } from '@/lib/domain';
+import {
+  canRequestExtension,
+  DEFAULT_OUTPASS_END,
+  DEFAULT_OUTPASS_START,
+  normalizeClockTime,
+  validateOutpassWindow,
+  zonedParts,
+  zonedToIso,
+} from '@/lib/domain';
 import { ATTACHMENT_MAX_BYTES, ATTACHMENT_TYPES } from '@/lib/attachments';
 import { dateTime, label, requestId } from '@/lib/utils';
 import { Badge, Button, ErrorMessage, Field, PersonSearch } from './ui';
@@ -60,6 +68,7 @@ export function RequestDetail({
   const [busy, setBusy] = useState(false);
   const [extend, setExtend] = useState(false);
   const [returnAt, setReturnAt] = useState('');
+  const [outpassReturnTime, setOutpassReturnTime] = useState('');
   const [reason, setReason] = useState('');
   const [confirmWithdraw, setConfirmWithdraw] = useState(false);
   const [revoke, setRevoke] = useState(false);
@@ -316,13 +325,33 @@ export function RequestDetail({
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
-                  if (Date.parse(returnAt) <= Date.parse(r.expected_return_at)) {
+                  const isOutpass = r.leave_type === 'ACADEMIC_OUTPASS';
+                  const minW = normalizeClockTime(
+                    data.settings.outpass_start_time,
+                    DEFAULT_OUTPASS_START
+                  );
+                  const maxW = normalizeClockTime(
+                    data.settings.outpass_end_time,
+                    DEFAULT_OUTPASS_END
+                  );
+                  const outpassDate = zonedParts(r.starts_at, tz).date;
+                  const nextReturnIso = isOutpass
+                    ? zonedToIso(outpassDate, outpassReturnTime, tz)
+                    : new Date(returnAt).toISOString();
+                  if (Date.parse(nextReturnIso) <= Date.parse(r.expected_return_at)) {
                     setError('Choose a return later than your current expected return.');
                     return;
                   }
+                  if (isOutpass) {
+                    const problem = validateOutpassWindow(r.starts_at, nextReturnIso, tz, minW, maxW);
+                    if (problem) {
+                      setError(problem);
+                      return;
+                    }
+                  }
                   void action(
                     `requests/${r.id}/extension`,
-                    { return_at: new Date(returnAt).toISOString(), reason },
+                    { return_at: nextReturnIso, reason },
                     false
                   );
                 }}
@@ -330,15 +359,36 @@ export function RequestDetail({
                 <p className="muted">
                   A longer absence is re-checked against campus policy and may need more approvers
                   than your original request.
+                  {r.leave_type === 'ACADEMIC_OUTPASS'
+                    ? ` Academic outpasses must remain on ${zonedParts(r.starts_at, tz).date} and end by ${normalizeClockTime(data.settings.outpass_end_time, DEFAULT_OUTPASS_END)} (${tz}).`
+                    : ''}
                 </p>
-                <Field label="New expected return · device timezone">
-                  <input
-                    type="datetime-local"
-                    required
-                    value={returnAt}
-                    onChange={(e) => setReturnAt(e.target.value)}
-                  />
-                </Field>
+                {r.leave_type === 'ACADEMIC_OUTPASS' ? (
+                  <Field
+                    label={`New expected return time (${zonedParts(r.starts_at, tz).date}, up to ${normalizeClockTime(data.settings.outpass_end_time, DEFAULT_OUTPASS_END)})`}
+                  >
+                    <input
+                      type="time"
+                      required
+                      min={zonedParts(r.expected_return_at, tz).time}
+                      max={normalizeClockTime(
+                        data.settings.outpass_end_time,
+                        DEFAULT_OUTPASS_END
+                      )}
+                      value={outpassReturnTime}
+                      onChange={(e) => setOutpassReturnTime(e.target.value)}
+                    />
+                  </Field>
+                ) : (
+                  <Field label="New expected return · device timezone">
+                    <input
+                      type="datetime-local"
+                      required
+                      value={returnAt}
+                      onChange={(e) => setReturnAt(e.target.value)}
+                    />
+                  </Field>
+                )}
                 <Field label="Why do you need more time?">
                   <textarea
                     required

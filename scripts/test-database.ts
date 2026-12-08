@@ -1,6 +1,7 @@
 import { PGlite } from '@electric-sql/pglite';
 import { readFile, readdir } from 'node:fs/promises';
 import assert from 'node:assert/strict';
+import { zonedParts, zonedToIso } from '../lib/domain';
 const db = new PGlite();
 let checks = 0;
 async function test(name: string, run: () => Promise<void>) {
@@ -154,13 +155,19 @@ try {
       active: true,
     }),
   ]);
+  const slot = (daysOffset = 0, start = '09:00', end = '11:00') => {
+    const date = zonedParts(Date.now() + (daysOffset + 1) * 86400000, 'Asia/Kolkata').date;
+    return {
+      starts_at: zonedToIso(date, start, 'Asia/Kolkata'),
+      expected_return_at: zonedToIso(date, end, 'Asia/Kolkata'),
+    };
+  };
   const base = (offset = 0) => ({
     leave_type: 'ACADEMIC_OUTPASS',
     category_id: ids.category,
     reason: 'Test appointment for database verification.',
     destination: 'Test destination',
-    starts_at: new Date(Date.now() - 60000 + offset * 86400000).toISOString(),
-    expected_return_at: new Date(Date.now() + 3600000 + offset * 86400000).toISOString(),
+    ...slot(offset),
     idempotency_key: crypto.randomUUID(),
   });
   let request = '';
@@ -283,6 +290,11 @@ try {
     await rejected(() => rpc('issue_qr', [pass]), /FORBIDDEN/);
   });
   await test('token refresh invalidates old credential and verification exposes minimal information', async () => {
+    await root();
+    await db.query(
+      "update gate_passes set valid_from=now()-interval '10 minutes' where id=$1",
+      [pass]
+    );
     await actor(ids.student);
     const old = await rpc<{ token: string }>('issue_qr', [pass]);
     const fresh = await rpc<{ token: string }>('issue_qr', [pass]);
@@ -331,7 +343,7 @@ try {
         [request]
       )
     ).rows[0].expected_return_at;
-    const target = new Date(Date.now() + 7200000).toISOString();
+    const target = new Date(ms(before) + 7200000).toISOString();
     const extension = await rpc<string>('request_extension', [
       request,
       target,
@@ -341,7 +353,7 @@ try {
       () =>
         rpc('request_extension', [
           request,
-          new Date(Date.now() + 9000000).toISOString(),
+          new Date(ms(before) + 9000000).toISOString(),
           'A second overlapping extension request.',
         ]),
       /EXTENSION_PENDING/
@@ -949,6 +961,119 @@ try {
         .rows.length,
       1
     );
+  });
+  await test('academic outpass enforces same-day 07:00-22:00 window and extension cap', async () => {
+    await actor(ids.admin);
+    const currentSettings = (
+      await db.query<{ outpass_start_time: string; outpass_end_time: string }>(
+        'select outpass_start_time::text, outpass_end_time::text from institution_settings'
+      )
+    ).rows[0];
+    assert.equal(currentSettings.outpass_start_time.slice(0, 5), '07:00');
+    assert.equal(currentSettings.outpass_end_time.slice(0, 5), '22:00');
+    await rejected(
+      () =>
+        rpc('admin_settings', [
+          JSON.stringify({
+            timezone: 'Asia/Kolkata',
+            max_days: 14,
+            token_seconds: 90,
+            emergency_contact_required: false,
+            blocked_dates: [],
+            timetable_source: null,
+            reminder_minutes: 30,
+            outpass_start_time: '22:00',
+            outpass_end_time: '07:00',
+          }),
+        ]),
+      /INVALID_SETTINGS/
+    );
+    await actor(ids.student);
+    const futureDate = zonedParts(Date.now() + 20 * 86400000, 'Asia/Kolkata').date;
+    const nextDate = zonedParts(Date.now() + 21 * 86400000, 'Asia/Kolkata').date;
+    await rejected(
+      () =>
+        rpc('submit_request', [
+          JSON.stringify({
+            ...base(20),
+            starts_at: zonedToIso(futureDate, '06:30', 'Asia/Kolkata'),
+            expected_return_at: zonedToIso(futureDate, '09:00', 'Asia/Kolkata'),
+          }),
+        ]),
+      /OUTPASS_HOURS/
+    );
+    await rejected(
+      () =>
+        rpc('submit_request', [
+          JSON.stringify({
+            ...base(20),
+            starts_at: zonedToIso(futureDate, '20:00', 'Asia/Kolkata'),
+            expected_return_at: zonedToIso(futureDate, '22:15', 'Asia/Kolkata'),
+          }),
+        ]),
+      /OUTPASS_HOURS/
+    );
+    await rejected(
+      () =>
+        rpc('submit_request', [
+          JSON.stringify({
+            ...base(20),
+            starts_at: zonedToIso(futureDate, '21:00', 'Asia/Kolkata'),
+            expected_return_at: zonedToIso(nextDate, '09:00', 'Asia/Kolkata'),
+          }),
+        ]),
+      /INVALID_TIME/
+    );
+    const sameDayReq = await rpc<string>('submit_request', [
+      JSON.stringify({
+        ...base(20),
+        starts_at: zonedToIso(futureDate, '07:00', 'Asia/Kolkata'),
+        expected_return_at: zonedToIso(futureDate, '18:00', 'Asia/Kolkata'),
+      }),
+    ]);
+    const stepsForDay = (
+      await db.query<{ id: string; approver_role: string }>(
+        'select id,approver_role from approval_steps where request_id=$1 order by stage_number',
+        [sameDayReq]
+      )
+    ).rows;
+    await actor(ids.faculty);
+    await rpc('decide_approval', [
+      stepsForDay.find((x) => x.approver_role === 'FACULTY')!.id,
+      'APPROVED',
+      '',
+    ]);
+    await actor(ids.warden);
+    await rpc('decide_approval', [
+      stepsForDay.find((x) => x.approver_role === 'WARDEN')!.id,
+      'APPROVED',
+      '',
+    ]);
+    await actor(ids.student);
+    await rejected(
+      () =>
+        rpc('request_extension', [
+          sameDayReq,
+          zonedToIso(futureDate, '22:30', 'Asia/Kolkata'),
+          'Trying to extend outpass past 10 PM.',
+        ]),
+      /OUTPASS_HOURS/
+    );
+    await rejected(
+      () =>
+        rpc('request_extension', [
+          sameDayReq,
+          zonedToIso(nextDate, '08:00', 'Asia/Kolkata'),
+          'Trying to extend outpass to next day.',
+        ]),
+      /INVALID_TIME/
+    );
+    const validExt = await rpc<string>('request_extension', [
+      sameDayReq,
+      zonedToIso(futureDate, '22:00', 'Asia/Kolkata'),
+      'Same-day extension up to 10 PM college limit.',
+    ]);
+    assert.ok(validExt);
   });
   await test('disabled accounts cannot access records or mutate', async () => {
     await root();

@@ -30,7 +30,14 @@ import type {
 import { roles } from '@/lib/types';
 import { api, useList } from '@/lib/client-api';
 import { label, dateTime } from '@/lib/utils';
-import { matchesPolicy, parseTimetable, weekdays } from '@/lib/domain';
+import {
+  DEFAULT_OUTPASS_END,
+  DEFAULT_OUTPASS_START,
+  matchesPolicy,
+  normalizeClockTime,
+  parseTimetable,
+  weekdays,
+} from '@/lib/domain';
 import {
   Badge,
   Button,
@@ -1329,6 +1336,25 @@ export function SettingsPanel({ data, onUpdate }: { data: Workspace; onUpdate: U
               min={0}
               max={1440}
               defaultValue={data.settings.reminder_minutes}
+              required
+            />
+          </Field>
+          <Field label="Outpass window start (college default 07:00)">
+            <input
+              type="time"
+              name="outpass_start_time"
+              defaultValue={normalizeClockTime(
+                data.settings.outpass_start_time,
+                DEFAULT_OUTPASS_START
+              )}
+              required
+            />
+          </Field>
+          <Field label="Outpass window end (college default 22:00)">
+            <input
+              type="time"
+              name="outpass_end_time"
+              defaultValue={normalizeClockTime(data.settings.outpass_end_time, DEFAULT_OUTPASS_END)}
               required
             />
           </Field>

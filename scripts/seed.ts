@@ -1,6 +1,7 @@
 /** DEVELOPMENT ONLY. Creates fictional Auth users and exercises the real RPC workflow. */
 import { config } from 'dotenv';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { defaultOutpassWindow, zonedParts, zonedToIso } from '../lib/domain';
 config({ path: '.env.local', quiet: true });
 if (process.env.NODE_ENV === 'production' || process.env.ALLOW_DEMO_SEED !== 'true')
   throw new Error(
@@ -196,15 +197,30 @@ for (const account of accounts.filter((a) => a.role === 'STUDENT')) {
     console.log(`Kept existing demo requests for ${account.alias}.`);
     continue;
   }
+  const nowParts = zonedParts(Date.now(), 'Asia/Kolkata');
+  const sixHoursParts = zonedParts(Date.now() + 6 * 3600000, 'Asia/Kolkata');
+  const insideOutpassWindow =
+    nowParts.date === sixHoursParts.date &&
+    nowParts.time >= '07:00' &&
+    sixHoursParts.time <= '22:00';
+  const isHosteller = account.role === 'STUDENT' && account.state !== 'day';
+  const useHostelLeave = !insideOutpassWindow && isHosteller && !['faculty', 'day', 'emergency'].includes(account.state);
+  const outpassWin = defaultOutpassWindow(Date.now(), 'Asia/Kolkata', '07:00', '22:00');
   const request = checked(
     await client.rpc('submit_request', {
       payload: {
-        leave_type: 'ACADEMIC_OUTPASS',
+        leave_type: useHostelLeave ? 'HOSTEL_LEAVE' : 'ACADEMIC_OUTPASS',
         category_id: category,
         reason: `DEMO ONLY · ${account.name} has a fictional appointment in the city.`,
         destination: 'Demo · City centre',
-        starts_at: new Date(Date.now() - 60000).toISOString(),
-        expected_return_at: new Date(Date.now() + 6 * 3600000).toISOString(),
+        starts_at:
+          useHostelLeave || insideOutpassWindow
+            ? new Date(Date.now() - 60000).toISOString()
+            : zonedToIso(outpassWin.date, outpassWin.startTime, 'Asia/Kolkata'),
+        expected_return_at:
+          useHostelLeave || insideOutpassWindow
+            ? new Date(Date.now() + 6 * 3600000).toISOString()
+            : zonedToIso(outpassWin.date, outpassWin.endTime, 'Asia/Kolkata'),
         emergency_contact: '+91 00000 00000',
         emergency: account.state === 'emergency',
         idempotency_key: crypto.randomUUID(),
@@ -215,27 +231,40 @@ for (const account of accounts.filter((a) => a.role === 'STUDENT')) {
   let steps = checked(
     await admin.from('approval_steps').select('*').eq('request_id', request).order('stage_number')
   );
-  checked(
-    await clients.faculty.rpc('decide_approval', {
-      step: steps[0].id,
-      decision: 'APPROVED',
-      remarks: 'Demo · Academic context reviewed.',
-    })
-  );
-  if (account.state === 'warden') continue;
-  steps = checked(
-    await admin.from('approval_steps').select('*').eq('request_id', request).order('stage_number')
-  );
-  checked(
-    await clients.warden.rpc('decide_approval', {
-      step: steps[1].id,
-      decision: account.state === 'rejected' ? 'REJECTED' : 'APPROVED',
-      remarks:
-        account.state === 'rejected'
-          ? 'Demo · Requested timing conflicts with a residence obligation.'
-          : 'Demo · Residence permission granted.',
-    })
-  );
+  if (steps.length > 1) {
+    checked(
+      await clients.faculty.rpc('decide_approval', {
+        step: steps[0].id,
+        decision: 'APPROVED',
+        remarks: 'Demo · Academic context reviewed.',
+      })
+    );
+    if (account.state === 'warden') continue;
+    steps = checked(
+      await admin.from('approval_steps').select('*').eq('request_id', request).order('stage_number')
+    );
+    checked(
+      await clients.warden.rpc('decide_approval', {
+        step: steps[1].id,
+        decision: account.state === 'rejected' ? 'REJECTED' : 'APPROVED',
+        remarks:
+          account.state === 'rejected'
+            ? 'Demo · Requested timing conflicts with a residence obligation.'
+            : 'Demo · Residence permission granted.',
+      })
+    );
+  } else {
+    checked(
+      await clients.warden.rpc('decide_approval', {
+        step: steps[0].id,
+        decision: account.state === 'rejected' ? 'REJECTED' : 'APPROVED',
+        remarks:
+          account.state === 'rejected'
+            ? 'Demo · Requested timing conflicts with a residence obligation.'
+            : 'Demo · Residence permission granted.',
+      })
+    );
+  }
   if (['approved', 'rejected'].includes(account.state)) continue;
   const pass = checked(
     await admin.from('gate_passes').select('id').eq('request_id', request).single()

@@ -211,6 +211,8 @@ export interface Settings {
   blocked_dates: string[];
   timetable_source: string | null;
   reminder_minutes: number;
+  outpass_start_time: string;
+  outpass_end_time: string;
 }
 export interface Metrics {
   total: number;

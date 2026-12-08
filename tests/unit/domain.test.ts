@@ -1,11 +1,22 @@
 import { describe, it, expect } from 'vitest';
-import { matchesPolicy, overlaps, isOverdue, validMovement, nextStage } from '../../lib/domain';
+import {
+  matchesPolicy,
+  overlaps,
+  isOverdue,
+  validMovement,
+  nextStage,
+  zonedParts,
+  zonedToIso,
+  defaultOutpassWindow,
+  validateOutpassWindow,
+} from '../../lib/domain';
 import {
   requestSchema,
   policySchema,
   decisionSchema,
   gateSchema,
   adminSchemas,
+  settingsSchema,
 } from '../../lib/validations';
 import { csvCell } from '../../lib/utils';
 const student = {
@@ -170,5 +181,56 @@ describe('server schemas', () => {
   it('escapes CSV formula injection and quotes', () => {
     expect(csvCell('=SUM(A1)')).toBe('"\'=SUM(A1)"');
     expect(csvCell('a"b')).toBe('"a""b"');
+  });
+});
+describe('same-day academic outpass window (07:00-22:00)', () => {
+  it('converts institutional date and time accurately across UTC', () => {
+    const iso = zonedToIso('2026-12-09', '09:00', 'Asia/Kolkata');
+    expect(iso).toBe('2026-12-09T03:30:00.000Z');
+    expect(zonedParts(iso, 'Asia/Kolkata')).toEqual({ date: '2026-12-09', time: '09:00' });
+  });
+  it('accepts a same-day outpass inside 07:00-22:00 IST', () => {
+    const start = zonedToIso('2026-12-09', '07:00', 'Asia/Kolkata');
+    const end = zonedToIso('2026-12-09', '22:00', 'Asia/Kolkata');
+    expect(validateOutpassWindow(start, end, 'Asia/Kolkata', '07:00', '22:00')).toBeNull();
+  });
+  it('rejects before 07:00, after 22:00, and multi-day spans', () => {
+    const early = zonedToIso('2026-12-09', '06:59', 'Asia/Kolkata');
+    const noon = zonedToIso('2026-12-09', '12:00', 'Asia/Kolkata');
+    const late = zonedToIso('2026-12-09', '22:01', 'Asia/Kolkata');
+    const nextDay = zonedToIso('2026-12-10', '09:00', 'Asia/Kolkata');
+    expect(validateOutpassWindow(early, noon, 'Asia/Kolkata')).toMatch(/07:00 and 22:00/);
+    expect(validateOutpassWindow(noon, late, 'Asia/Kolkata')).toMatch(/07:00 and 22:00/);
+    expect(validateOutpassWindow(noon, nextDay, 'Asia/Kolkata')).toMatch(/single day only/);
+  });
+  it('rolls default outpass slot to tomorrow morning when past 21:45 IST', () => {
+    const nightUtc = Date.parse('2026-12-08T17:30:00Z'); // 23:00 IST
+    expect(defaultOutpassWindow(nightUtc, 'Asia/Kolkata', '07:00', '22:00')).toEqual({
+      date: '2026-12-09',
+      startTime: '07:00',
+      endTime: '09:00',
+    });
+  });
+  it('validates outpass window in settingsSchema', () => {
+    const base = {
+      timezone: 'Asia/Kolkata',
+      max_days: 14,
+      token_seconds: 90,
+      emergency_contact_required: false,
+      blocked_dates: [],
+      timetable_source: null,
+      reminder_minutes: 30,
+    };
+    expect(settingsSchema.parse(base)).toMatchObject({
+      outpass_start_time: '07:00',
+      outpass_end_time: '22:00',
+    });
+    expect(
+      settingsSchema.safeParse({
+        ...base,
+        outpass_start_time: '22:00',
+        outpass_end_time: '07:00',
+      }).success
+    ).toBe(false);
   });
 });
